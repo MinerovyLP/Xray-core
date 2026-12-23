@@ -1,0 +1,51 @@
+
+{
+    "log": {
+      "loglevel": "info"
+    },
+    "inbounds": [
+      {
+        "tag": "socks-in",
+        "listen": "127.0.0.1",
+        "port": 10808,
+        "protocol": "socks",
+        "settings": {
+          "auth": "noauth",
+          "udp": true
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "address": "188.114.99.0",
+          "port": 2083,
+          "id": "d180c6d1-f49a-4903-a326-f38ba9b67fb0",
+          "encryption": "none"
+        },
+        "streamSettings": {
+          "network": "ws",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "api.wemmbu.cfd",
+            "alpn": [
+              "http/1.1"
+            ],
+            "fingerprint": "chrome"
+          },
+          "wsSettings": {
+            "path": "/apiv1",
+            "host": "api.wemmbu.cfd"
+          },
+          "sockopt": {
+            "dialMode": "Decoy222.auto.chatgpt.com"
+          }
+        },
+        "mux": {
+          "enabled": false
+        }
+      }
+    ]
+}  

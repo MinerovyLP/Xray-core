@@ -1,0 +1,1 @@
+.\xray.exe -c config.json
