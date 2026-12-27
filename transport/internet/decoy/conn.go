@@ -42,17 +42,30 @@ func (c *decoyConn) RawConn() net.Conn { return c.Conn }
 func (c *decoyConn) SyscallConn() (syscall.RawConn, error) { return c.raw, nil }
 
 func (c *decoyConn) Write(p []byte) (int, error) {
-	if c.phase.CompareAndSwap(0, 1) {
-		return c.spoof(p, 0, true)
+	phase, before := c.phase.Load(), len(c.held)
+	if phase == 2 || len(p) == 0 || phase == 1 && before == 0 && isChangeCipherSpec(p) {
+		return c.Conn.Write(p)
 	}
-	// the second ClientHello, after a HelloRetryRequest
-	if c.phase.Load() == 1 && !isChangeCipherSpec(p) {
-		c.phase.Store(2)
-		if at := secondHelloAt(p); at >= 0 {
-			return c.spoof(p, at, false)
-		}
+	c.held = append(c.held, p...)
+	b, at := c.held, 0
+	if phase == 1 && len(b) >= 6 && isChangeCipherSpec(b[:6]) {
+		at = 6
 	}
-	return c.Conn.Write(p)
+	// freedom writes what it reads from the app's connection, often one packet of a ClientHello at a time
+	if partialHello(b[at:]) {
+		return len(p), nil
+	}
+	c.held = nil
+	c.phase.Store(phase + 1)
+	var n int
+	var err error
+	// the second ClientHello comes after a HelloRetryRequest
+	if phase == 0 || secondHelloAt(b) >= 0 {
+		n, err = c.spoof(b, at, phase == 0)
+	} else {
+		n, err = c.Conn.Write(b)
+	}
+	return max(0, n-before), err
 }
 
 func (c *decoyConn) unchanged(p []byte, why string) (int, error) {
@@ -100,10 +113,10 @@ func (c *decoyConn) pickDrop() (decoyDrop, bool) {
 
 // silentWait is how long the server may stay silent before the decoy counts as lost: a
 // firewall that did not see it first lets nothing through. rttUs is 0 when it was not measured,
-// the line may be slower than a second then.
+// as after a lost SYN: Windows may send the rest, or repeat it, only after 3 s then.
 func silentWait(rttUs uint32) time.Duration {
 	if rttUs == 0 {
-		return 3 * time.Second
+		return 4500 * time.Millisecond
 	}
 	return max(time.Second, 4*time.Duration(rttUs)*time.Microsecond)
 }
@@ -115,6 +128,22 @@ func (c *decoyConn) giveUp() {
 	errors.LogWarning(c.ctx, "Decoy222: closed the connection to ", c.addr, ", no answer after the decoy sent with ", c.drop)
 	ttls.failed(c.key, c.drop)
 	c.Close()
+}
+
+// CloseSilent is giveUp for embed, which has no decoyConn. Called before the first bytes go out,
+// it closes conn after silentWait when nothing came back.
+func CloseSilent(ctx context.Context, conn net.Conn, raw syscall.RawConn) {
+	wait, silent := watchSilent(raw)
+	if silent == nil {
+		return
+	}
+	time.AfterFunc(wait, func() {
+		if silent() {
+			Count("noreply")
+			errors.LogWarning(ctx, "Decoy222 embed: closed the connection to ", conn.RemoteAddr(), ", no answer after the decoy")
+			conn.Close()
+		}
+	})
 }
 
 func ttlSockopt(ipv6 bool) (level, opt int) {
