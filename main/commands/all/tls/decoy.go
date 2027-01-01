@@ -51,11 +51,7 @@ func hexDialMode(text string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bad escape in %q", text)
 	}
-	mode := "Decoy222.hex.0x" + hex.EncodeToString([]byte(raw))
-	if _, err := internet.CheckDialMode(mode); err != nil {
-		return "", fmt.Errorf("%q is too short for a decoy", text)
-	}
-	return mode, nil
+	return "Decoy222.hex.0x" + hex.EncodeToString([]byte(raw)), nil
 }
 
 func executeDecoy(cmd *base.Command, args []string) {
@@ -70,7 +66,8 @@ func executeDecoy(cmd *base.Command, args []string) {
 	if cmdDecoy.Flag.NArg() < 1 {
 		base.Fatalf("dialMode not specified")
 	}
-	if err := describeDecoy(os.Stdout, cmdDecoy.Flag.Arg(0)); err != nil {
+	o, err := describeDecoy(os.Stdout, cmdDecoy.Flag.Arg(0))
+	if err != nil {
 		base.Fatalf("%s", err)
 	}
 	if *decoyAddr == "" {
@@ -84,7 +81,7 @@ func executeDecoy(cmd *base.Command, args []string) {
 		base.Fatalf("%s", err)
 	}
 	defer conn.Close()
-	hop := decoy.MeasureHop(context.Background(), conn)
+	hop := decoy.MeasureHop(context.Background(), conn, o)
 	if hop < 1 {
 		fmt.Println("hop: not measured (Linux, Android and Windows only, and the server must answer)")
 		return
@@ -97,29 +94,29 @@ func executeDecoy(cmd *base.Command, args []string) {
 	}
 }
 
-func describeDecoy(w io.Writer, dialMode string) error {
+func describeDecoy(w io.Writer, dialMode string) (*decoy.Option, error) {
 	if low := strings.ToLower(dialMode); !strings.HasPrefix(low, "decoy222.") && !otherDialMode.MatchString(low) {
 		dialMode = "Decoy222." + dialMode
 	}
 	o, err := internet.CheckDialMode(dialMode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if o == nil {
-		return errors.New("no Decoy222 in this dialMode")
+		return nil, errors.New("no Decoy222 in this dialMode")
 	}
 	fmt.Fprintln(w, "dialMode: valid")
 	fmt.Fprintln(w, "strict:", o.Strict())
 	if o.TransmitFile() {
 		fmt.Fprintln(w, "transmitfile: true (Windows: no WinDivert)")
 	}
-	if cuts := o.Cuts(); cuts != "" {
-		fmt.Fprintln(w, "cuts:", cuts)
-	}
 	fmt.Fprintln(w, "method:", o.Method())
 	fmt.Fprintln(w, "drop:", o.Drop())
 	if name := o.EmbedName(); name != "" {
 		fmt.Fprintln(w, "decoy name:", name)
 	}
-	return nil
+	if warning := o.Warning(); warning != "" {
+		fmt.Fprintln(w, "warning:", warning)
+	}
+	return o, nil
 }

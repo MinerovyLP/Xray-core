@@ -44,18 +44,24 @@ const dialModeSeparator = ";"
 // combined with "oob4"/"oob6", nor "ttl" with "ttl4"/"ttl6", e.g. "oob4.0,0;oob6.5,_,8"
 // sends oob.0,0 on IPv4 and oob.5,_,8 on IPv6.
 //
-// "Decoy222.[strict.][transmitfile.][cut3|cut4.][hello|swap|hex|get|post|embed.][1..255|ipopt|md5.]<name or hex>"
+// "Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][1..255|ipopt|md5.]<name or hex>"
 // sends the first bytes of a TLS ClientHello as a decoy that reaches the middlebox but dies
 // before the server, then the rest; the first bytes, now the real ones, go out once the
 // server reports them missing. Linux, Android and Windows, no root (embed: any OS):
 // "Decoy222.chatgpt.com", "Decoy222.swap.17.chatgpt.com". On Windows as administrator the
-// decoy goes by the WinDivert driver xray carries (x86 only), which md5 needs; transmitfile
-// keeps it on the TransmitFile method used without administrator rights.
-// hello and hex cut the real ClientHello into TLS records. The first cut is where the decoy
-// ends, because some firewalls want another TLS record after it; the name cut is in the middle
-// of the real server name, because others read the later packets too:
-//   - cut3: first cut, name cut only when the name comes after it
-//   - cut4: first cut, name cut always (the default)
+// decoy goes by the WinDivert driver xray carries (x86 only), which md5 needs; transmitfile,
+// named after the function used before, turns the driver off.
+// hello, swap and hex cut the real ClientHello into TLS records: where the decoy ends, because
+// some firewalls want another TLS record after it, and in the middle of the real server name,
+// because others read the later packets too. A ClientHello that is not longer than the decoy
+// gets more cuts, each makes it 5 bytes longer. get and post don't cut, some servers refuse a
+// ClientHello in more than one record. A hex decoy under 11 bytes leaves no room for a record
+// where it ends, then only the name is cut. For a ClientHello that does not allow hello or swap
+// the other one is used, unless strict. embed without a TTL begins with 1. When a connection gets
+// no answer, it looks for a TTL that works, up to 8, and sends the ClientHello again.
+// A firewall that did not see the decoy, or does not allow its name for this IP, may let the
+// handshake through and stop the connection some packets later. Such a connection is closed after
+// 6 to 12 s with a warning, unless tcpUserTimeout is set.
 //
 // Not with "oob" or "ttl", and not under a finalmask that splits the ClientHello (fragment).
 const (
@@ -124,7 +130,7 @@ func parseDialMode(dialMode string) (*dialModeOptions, error) {
 	for _, entry := range strings.Split(dialMode, dialModeSeparator) {
 		if value, ok := strings.CutPrefix(entry, decoy222DialModeName+"."); ok {
 			if opts.fakeSni, ok = decoy.Parse(value); !ok || seen[decoy222DialModeName] {
-				return nil, errors.New(`invalid dialMode, want "Decoy222.[strict.][transmitfile.][cut3|cut4.][hello|swap|hex|get|post|embed.][1..255|ipopt|md5.]<name or hex>" once, cut3 and cut4 only with hello or hex: `, dialMode)
+				return nil, errors.New(`invalid dialMode, want "Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][1..255|ipopt|md5.]<name or hex>" once: `, dialMode)
 			}
 			seen[decoy222DialModeName] = true
 			continue

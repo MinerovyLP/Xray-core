@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
-	"math"
 	"math/big"
 	"slices"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	utls "github.com/refraction-networking/utls"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/dice"
+	"github.com/xtls/xray-core/common/http2"
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/utils"
 	"github.com/xtls/xray-core/transport/internet/decoy"
@@ -210,9 +210,8 @@ func (c *UConn) ConnectionState() tls.ConnectionState {
 	return state
 }
 
-// EmbedDecoy gives a Decoy222 conn under c a decoy ClientHello in u's fingerprint. For
-// embed it goes inside u's ClientHello as an unknown extension, before a pre_shared_key,
-// which must stay last.
+// EmbedDecoy puts the decoy ClientHello of a Decoy222 embed conn under c, in u's fingerprint,
+// inside u's ClientHello as an unknown extension, before a pre_shared_key, which must stay last.
 func EmbedDecoy(c net.Conn, u *utls.UConn) {
 	id := u.ClientHelloID
 	if id == utls.HelloGolang {
@@ -221,18 +220,13 @@ func EmbedDecoy(c net.Conn, u *utls.UConn) {
 	for {
 		switch d := c.(type) {
 		case interface {
-			SetDecoyHello(func(name string, below int) []byte)
-		}:
-			d.SetDecoyHello(func(name string, below int) []byte { return decoy.ClientHello(name, id, 0, below) })
-			return
-		case interface {
 			DecoyName() string
 			SetDecoy([]byte)
 		}:
 			// BuildHandshakeState sets NextProtos to the fingerprint's ALPN, which WebsocketHandshakeContext reads.
 			config := *utils.AccessField[*utls.Config](u, "config")
 			defer func(protos []string) { config.NextProtos = protos }(config.NextProtos)
-			hello := decoy.ClientHello(d.DecoyName(), id, 0, math.MaxInt)
+			hello := decoy.ClientHello(d.DecoyName(), id, 0)
 			if hello == nil || u.BuildHandshakeState() != nil {
 				return
 			}
@@ -350,6 +344,28 @@ func init() {
 	randomizednoalpn.Weights = &weights
 	PresetFingerprints["randomized"] = &randomized
 	PresetFingerprints["randomizednoalpn"] = &randomizednoalpn
+}
+
+// GetBrowser returns whose HTTP/2 and which special User-Agent of utils.TryDefaultHeadersWith go with a fingerprint,
+// those of Chromium unless it is one of Firefox or Safari.
+func GetBrowser(fingerprint string) (browser http2.Browser, userAgent string) {
+	if id := GetFingerprint(fingerprint); id != nil {
+		switch id.Client {
+		case utls.HelloFirefox_Auto.Client:
+			return http2.Firefox, "firefox"
+		case utls.HelloSafari_Auto.Client:
+			return http2.Safari, "safari"
+		}
+	}
+	return http2.Chromium, "chrome"
+}
+
+// BrowserKeepAlivePeriod returns after how much silence the browser sends a PING.
+func BrowserKeepAlivePeriod(browser http2.Browser) time.Duration {
+	if browser == http2.Firefox {
+		return net.FirefoxH2KeepAlivePeriod
+	}
+	return net.ChromeH2KeepAlivePeriod
 }
 
 func GetFingerprint(name string) (fingerprint *utls.ClientHelloID) {
